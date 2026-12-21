@@ -24,12 +24,30 @@ Based on: https://github.com/CiscoDevNet/thousandeyes-mcp-community
 """
 
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any, Dict, Optional
 import requests
 from fastmcp import FastMCP
 from mcp_http_security import apply_mcp_http_security
+
+
+_SAFE_SEGMENT = re.compile(r"^[A-Za-z0-9_.:\-]+$")
+
+
+def _safe_path_segment(value: str, field_name: str) -> str:
+    """Return value if it is a single, plain URL path segment, else raise ValueError.
+
+    Identifiers coming from MCP callers are placed into backend REST URLs. Only
+    letters, digits and ``_ . : -`` are accepted, so callers cannot add path
+    segments (``/``), query strings (``?``, ``#``), dot-segments (``..``) or
+    encoded variants (``%``) to reach other endpoints with the server's credentials.
+    """
+    raw = str(value if value is not None else "")
+    if not _SAFE_SEGMENT.match(raw) or ".." in raw or raw == ".":
+        raise ValueError(f"Invalid {field_name}: must be a single identifier without path or query characters")
+    return raw
 
 # ---- Environment Variables ----
 def load_dotenv_file(env_file: str = ".env") -> bool:
@@ -187,7 +205,7 @@ def te_get_test_results(
     if agent_id:
         params['agentId'] = agent_id
         
-    return te_api.get(f"/test-results/{test_id}/{test_type}", params=params)
+    return te_api.get(f"/test-results/{int(test_id)}/{_safe_path_segment(test_type, 'test_type')}", params=params)
 
 @mcp.tool()
 def te_get_path_vis(
@@ -228,7 +246,7 @@ def te_get_path_vis(
     if direction:
         params['direction'] = direction
         
-    return te_api.get(f"/test-results/{test_id}/path-vis", params=params)
+    return te_api.get(f"/test-results/{int(test_id)}/path-vis", params=params)
 
 @mcp.tool()
 def te_list_dashboards(aid: Optional[int] = None, title_contains: Optional[str] = None) -> Dict[str, Any]:
@@ -266,7 +284,7 @@ def te_get_dashboard(dashboard_id: str, aid: Optional[int] = None) -> Dict[str, 
     if aid:
         params['aid'] = aid
         
-    return te_api.get(f"/dashboards/{dashboard_id}", params=params)
+    return te_api.get(f"/dashboards/{_safe_path_segment(dashboard_id, 'dashboard_id')}", params=params)
 
 @mcp.tool()
 def te_get_dashboard_widget(
@@ -301,7 +319,10 @@ def te_get_dashboard_widget(
     if aid:
         params['aid'] = aid
         
-    return te_api.get(f"/dashboards/{dashboard_id}/widgets/{widget_id}", params=params)
+    return te_api.get(
+        f"/dashboards/{_safe_path_segment(dashboard_id, 'dashboard_id')}/widgets/{_safe_path_segment(widget_id, 'widget_id')}",
+        params=params,
+    )
 
 @mcp.tool()
 def te_get_users() -> Dict[str, Any]:

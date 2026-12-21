@@ -19,6 +19,8 @@ import time
 from typing import Any, Dict, Optional, List
 from collections import defaultdict
 
+from urllib.parse import quote, unquote
+
 import httpx
 from fastmcp import FastMCP
 from mcp_http_security import apply_mcp_http_security, env_flag, register_mutating_tool
@@ -113,18 +115,57 @@ def _check_rate_limit(operation: str, limit: int) -> Optional[str]:
     return None
 
 
+_PROJECT_PATH = re.compile(r"^[A-Za-z0-9_.\-]+(/[A-Za-z0-9_.\-]+)*$")
+
+
+def _has_unsafe_segments(path: str) -> bool:
+    """True for empty, '.' or '..' segments, absolute paths, query/fragment or control characters."""
+    if not path or path.startswith("/") or "\\" in path:
+        return True
+    if any(c in path for c in ("?", "#")) or re.search(r"[\x00-\x1f\x7f]", path):
+        return True
+    return any(seg in ("", ".", "..") for seg in path.split("/"))
+
+
+def _encode_project_id(project_id: str) -> tuple[Optional[str], Optional[str]]:
+    """Validate a GitLab project ID or 'namespace/project' path and URL-encode it for the API.
+
+    Returns (encoded, None) or (None, error). The value is placed into a request URL,
+    so only numeric IDs and plain namespace/project paths are accepted; an already
+    percent-encoded path ('group%2Frepo') is accepted once, double encoding is not.
+    """
+    raw = str(project_id if project_id is not None else "").strip()
+    decoded = unquote(raw)
+    if unquote(decoded) != decoded or not _PROJECT_PATH.match(decoded) or _has_unsafe_segments(decoded):
+        return None, f"Invalid project_id: {project_id!r}"
+    return quote(decoded, safe=""), None
+
+
+def _validate_artifact_path(artifact_path: str) -> Optional[str]:
+    """Validate a job artifact path (relative, no traversal, not percent-encoded)."""
+    if "%" in artifact_path or _has_unsafe_segments(artifact_path):
+        return f"Invalid artifact_path: {artifact_path!r}"
+    return None
+
+
 def _validate_file_path(file_path: str) -> Optional[str]:
-    """Validate file path against allowlist and blocklist."""
-    # Check blocked patterns
+    """Validate file path against traversal, blocklist and allowlist."""
+    # Reject traversal and encoded variants before the allow/block lists run, so
+    # that 'ansible/../.env' or 'ansible/%2e%2e/.env' cannot pass the prefix check.
+    decoded = unquote(unquote(file_path))
+    if _has_unsafe_segments(file_path) or _has_unsafe_segments(decoded):
+        return f"File path '{file_path}' contains unsafe path characters"
+
+    # Check blocked patterns (on the raw and the decoded form)
     for pattern in BLOCKED_FILE_PATTERNS:
-        if re.search(pattern, file_path, re.IGNORECASE):
+        if re.search(pattern, file_path, re.IGNORECASE) or re.search(pattern, decoded, re.IGNORECASE):
             return f"File path '{file_path}' matches blocked pattern"
-    
+
     # Check allowed prefixes
     allowed = any(file_path.startswith(prefix) for prefix in GITLAB_ALLOWED_FILE_PATHS)
     if not allowed:
         return f"File path '{file_path}' not in allowed prefixes: {GITLAB_ALLOWED_FILE_PATHS}"
-    
+
     return None
 
 
@@ -189,7 +230,7 @@ def _make_request(
 
 def _encode_path(path: str) -> str:
     """URL-encode a file path for GitLab API."""
-    return path.replace("/", "%2F").replace(".", "%2E")
+    return quote(path, safe="").replace(".", "%2E")
 
 
 @mutating_tool
@@ -223,6 +264,9 @@ def trigger_gitlab_pipeline(
     project = project_id or GITLAB_DEFAULT_PROJECT_ID
     if not project:
         return {"success": False, "error": "project_id required (no default configured)"}
+    encoded_project, project_err = _encode_project_id(project)
+    if project_err:
+        return {"success": False, "error": project_err}
     
     # Filter variables to allowed keys only
     filtered_vars = []
@@ -243,7 +287,7 @@ def trigger_gitlab_pipeline(
     if filtered_vars:
         data["variables"] = filtered_vars
     
-    result = _make_request("POST", f"projects/{project}/pipeline", json_data=data)
+    result = _make_request("POST", f"projects/{encoded_project}/pipeline", json_data=data)
     
     if not result["success"]:
         return result
@@ -277,18 +321,21 @@ def get_gitlab_pipeline_status(
     project = project_id or GITLAB_DEFAULT_PROJECT_ID
     if not project:
         return {"success": False, "error": "project_id required"}
+    encoded_project, project_err = _encode_project_id(project)
+    if project_err:
+        return {"success": False, "error": project_err}
     if not pipeline_id:
         return {"success": False, "error": "pipeline_id required"}
     
     # Get pipeline info
-    result = _make_request("GET", f"projects/{project}/pipelines/{pipeline_id}")
+    result = _make_request("GET", f"projects/{encoded_project}/pipelines/{pipeline_id}")
     if not result["success"]:
         return result
     
     pipeline = result["data"]
     
     # Get jobs for this pipeline
-    jobs_result = _make_request("GET", f"projects/{project}/pipelines/{pipeline_id}/jobs")
+    jobs_result = _make_request("GET", f"projects/{encoded_project}/pipelines/{pipeline_id}/jobs")
     jobs = []
     if jobs_result["success"] and jobs_result["data"]:
         jobs = [
@@ -334,10 +381,13 @@ def get_gitlab_job_logs(
     project = project_id or GITLAB_DEFAULT_PROJECT_ID
     if not project:
         return {"success": False, "error": "project_id required"}
+    encoded_project, project_err = _encode_project_id(project)
+    if project_err:
+        return {"success": False, "error": project_err}
     if not job_id:
         return {"success": False, "error": "job_id required"}
     
-    result = _make_request("GET", f"projects/{project}/jobs/{job_id}/trace", raw_response=True)
+    result = _make_request("GET", f"projects/{encoded_project}/jobs/{job_id}/trace", raw_response=True)
     
     if not result["success"]:
         return result
@@ -377,15 +427,21 @@ def get_gitlab_job_artifact(
     project = project_id or GITLAB_DEFAULT_PROJECT_ID
     if not project:
         return {"success": False, "error": "project_id required"}
+    encoded_project, project_err = _encode_project_id(project)
+    if project_err:
+        return {"success": False, "error": project_err}
     if not job_id:
         return {"success": False, "error": "job_id required"}
     
     if artifact_path:
         # Get specific artifact
-        encoded_path = artifact_path.replace("/", "%2F")
+        artifact_error = _validate_artifact_path(artifact_path)
+        if artifact_error:
+            return {"success": False, "error": artifact_error}
+        encoded_path = quote(artifact_path, safe="")
         result = _make_request(
             "GET",
-            f"projects/{project}/jobs/{job_id}/artifacts/{encoded_path}",
+            f"projects/{encoded_project}/jobs/{job_id}/artifacts/{encoded_path}",
             raw_response=True
         )
         
@@ -400,7 +456,7 @@ def get_gitlab_job_artifact(
         }
     else:
         # List artifacts (get job details which includes artifacts info)
-        result = _make_request("GET", f"projects/{project}/jobs/{job_id}")
+        result = _make_request("GET", f"projects/{encoded_project}/jobs/{job_id}")
         
         if not result["success"]:
             return result
@@ -483,12 +539,15 @@ def list_gitlab_pipelines(
     project = project_id or GITLAB_DEFAULT_PROJECT_ID
     if not project:
         return {"success": False, "error": "project_id required"}
+    encoded_project, project_err = _encode_project_id(project)
+    if project_err:
+        return {"success": False, "error": project_err}
     
     params = {"per_page": min(per_page, 100)}
     if status:
         params["status"] = status
     
-    result = _make_request("GET", f"projects/{project}/pipelines", params=params)
+    result = _make_request("GET", f"projects/{encoded_project}/pipelines", params=params)
     
     if not result["success"]:
         return result
@@ -534,10 +593,13 @@ def play_gitlab_job(
     project = project_id or GITLAB_DEFAULT_PROJECT_ID
     if not project:
         return {"success": False, "error": "project_id required"}
+    encoded_project, project_err = _encode_project_id(project)
+    if project_err:
+        return {"success": False, "error": project_err}
     if not job_id:
         return {"success": False, "error": "job_id required"}
     
-    result = _make_request("POST", f"projects/{project}/jobs/{job_id}/play")
+    result = _make_request("POST", f"projects/{encoded_project}/jobs/{job_id}/play")
     
     if not result["success"]:
         return result
@@ -577,6 +639,9 @@ def get_gitlab_repository_file(
     project = project_id or GITLAB_DEFAULT_PROJECT_ID
     if not project:
         return {"success": False, "error": "project_id required"}
+    encoded_project, project_err = _encode_project_id(project)
+    if project_err:
+        return {"success": False, "error": project_err}
     if not file_path:
         return {"success": False, "error": "file_path required"}
     
@@ -588,7 +653,7 @@ def get_gitlab_repository_file(
     encoded_path = _encode_path(file_path)
     result = _make_request(
         "GET",
-        f"projects/{project}/repository/files/{encoded_path}",
+        f"projects/{encoded_project}/repository/files/{encoded_path}",
         params={"ref": ref}
     )
     
@@ -651,6 +716,9 @@ def update_gitlab_repository_file(
     project = project_id or GITLAB_DEFAULT_PROJECT_ID
     if not project:
         return {"success": False, "error": "project_id required"}
+    encoded_project, project_err = _encode_project_id(project)
+    if project_err:
+        return {"success": False, "error": project_err}
     if not file_path:
         return {"success": False, "error": "file_path required"}
     if not content:
@@ -671,7 +739,7 @@ def update_gitlab_repository_file(
     # Check if file exists
     check_result = _make_request(
         "GET",
-        f"projects/{project}/repository/files/{encoded_path}",
+        f"projects/{encoded_project}/repository/files/{encoded_path}",
         params={"ref": branch}
     )
     
@@ -693,7 +761,7 @@ def update_gitlab_repository_file(
     
     result = _make_request(
         method,
-        f"projects/{project}/repository/files/{encoded_path}",
+        f"projects/{encoded_project}/repository/files/{encoded_path}",
         json_data=data
     )
     

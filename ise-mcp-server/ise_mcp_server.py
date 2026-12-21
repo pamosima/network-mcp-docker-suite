@@ -60,6 +60,23 @@ from urllib.parse import quote
 from fastmcp import FastMCP
 from mcp_http_security import apply_mcp_http_security
 
+
+_SAFE_SEGMENT = re.compile(r"^[A-Za-z0-9_.:\-]+$")
+
+
+def _safe_path_segment(value: str, field_name: str) -> str:
+    """Return value if it is a single, plain URL path segment, else raise ValueError.
+
+    Identifiers coming from MCP callers are placed into backend REST URLs. Only
+    letters, digits and ``_ . : -`` are accepted, so callers cannot add path
+    segments (``/``), query strings (``?``, ``#``), dot-segments (``..``) or
+    encoded variants (``%``) to reach other endpoints with the server's credentials.
+    """
+    raw = str(value if value is not None else "")
+    if not _SAFE_SEGMENT.match(raw) or ".." in raw or raw == ".":
+        raise ValueError(f"Invalid {field_name}: must be a single identifier without path or query characters")
+    return raw
+
 # MnT Monitoring API paths — see monitoring-open-api.yaml (server: https://{server}/admin/API/mnt)
 MNT_PATH_SESSION_ACTIVE_LIST = "Session/ActiveList"
 
@@ -614,7 +631,7 @@ def ise_get_endpoint_group_by_id(group_id: str) -> Dict[str, Any]:
     Returns:
         Dict containing endpoint group details
     """
-    return ise_api.get(f"endpointgroup/{group_id}")
+    return ise_api.get(f"endpointgroup/{_safe_path_segment(group_id, 'group_id')}")
 
 @mcp.tool()
 def ise_get_endpoint_by_id(endpoint_id: str) -> Dict[str, Any]:
@@ -628,7 +645,7 @@ def ise_get_endpoint_by_id(endpoint_id: str) -> Dict[str, Any]:
     Returns:
         Dict containing full endpoint details including description, MAC address, group assignment, profiling info, and custom attributes
     """
-    return ise_api.get(f"endpoint/{endpoint_id}")
+    return ise_api.get(f"endpoint/{_safe_path_segment(endpoint_id, 'endpoint_id')}")
 
 @mcp.tool()
 def ise_search_endpoint_by_mac(mac_address: str) -> Dict[str, Any]:

@@ -25,6 +25,7 @@ Author: Patrick Mosimann
 """
 
 import os
+import re
 import sys
 import base64
 from pathlib import Path
@@ -32,6 +33,23 @@ from typing import Any, Dict, List, Optional
 import requests
 from fastmcp import FastMCP
 from mcp_http_security import apply_mcp_http_security, env_flag, register_mutating_tool
+
+
+_SAFE_SEGMENT = re.compile(r"^[A-Za-z0-9_.:\-]+$")
+
+
+def _safe_path_segment(value: str, field_name: str) -> str:
+    """Return value if it is a single, plain URL path segment, else raise ValueError.
+
+    Identifiers coming from MCP callers are placed into backend REST URLs. Only
+    letters, digits and ``_ . : -`` are accepted, so callers cannot add path
+    segments (``/``), query strings (``?``, ``#``), dot-segments (``..``) or
+    encoded variants (``%``) to reach other endpoints with the server's credentials.
+    """
+    raw = str(value if value is not None else "")
+    if not _SAFE_SEGMENT.match(raw) or ".." in raw or raw == ".":
+        raise ValueError(f"Invalid {field_name}: must be a single identifier without path or query characters")
+    return raw
 
 # ---- Environment Variables ----
 def load_dotenv_file(env_file: str = ".env") -> bool:
@@ -215,7 +233,7 @@ def get_device_detail(device_id: str) -> Dict[str, Any]:
     Returns:
         Dict containing detailed device information
     """
-    return catc_api.get(f"/network-device/{device_id}")
+    return catc_api.get(f"/network-device/{_safe_path_segment(device_id, 'device_id')}")
 
 @mcp.tool()
 def get_sites() -> Dict[str, Any]:
@@ -275,7 +293,7 @@ def get_device_health(device_id: str) -> Dict[str, Any]:
     Returns:
         Dict containing device health information
     """
-    return catc_api.get(f"/device-health/{device_id}")
+    return catc_api.get(f"/device-health/{_safe_path_segment(device_id, 'device_id')}")
 
 @mcp.tool()
 def get_templates() -> Dict[str, Any]:
@@ -298,7 +316,7 @@ def get_compliance_detail(device_id: str) -> Dict[str, Any]:
     Returns:
         Dict containing device compliance information
     """
-    return catc_api.get(f"/compliance/{device_id}/detail")
+    return catc_api.get(f"/compliance/{_safe_path_segment(device_id, 'device_id')}/detail")
 
 @mcp.tool()
 def get_assurance_issues(
