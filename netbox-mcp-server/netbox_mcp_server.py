@@ -28,7 +28,7 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 import requests
 from fastmcp import FastMCP
 from mcp_http_security import apply_mcp_http_security, env_flag, register_mutating_tool
@@ -675,8 +675,10 @@ def _create_script_tool(script_id: int, script_name: str, tool_name: str,
     param_signature = ", ".join(param_list) if param_list else ""
     param_doc_str = "\n".join(param_docs) if param_docs else "        (no parameters)"
     
-    # Build the docstring
-    docstring = f'''"""{description}
+    # Build the docstring. It is attached to the function as data after exec()
+    # (see below) and never becomes part of the generated source, so the script
+    # description and name coming from NetBox cannot inject code.
+    docstring = f'''{description}
 
 NetBox Custom Script: {script_name}
 Script ID: {script_id}
@@ -690,24 +692,24 @@ Returns:
 Example:
     # This is a dynamically generated tool from NetBox custom script
     result = {tool_name}(...)
-"""'''
+'''
     
     # Create parameter names for kwargs dict
     param_names = list(variables.keys())
     param_dict_items = ", ".join([f'"{name}": {name}' for name in param_names])
-    script_name_literal = repr(script_name)
 
-    # Generate the function code dynamically
+    # Generate the function code dynamically. Only values that were validated as
+    # Python identifiers or allowed types are interpolated into the source; the
+    # script id and name from NetBox are passed in through the namespace.
     func_code = f'''
 def {tool_name}({param_signature}) -> Dict[str, Any]:
-    {docstring}
     try:
         data = {{{param_dict_items}}} if {bool(param_names)} else {{}}
         payload = {{
             "data": data,
             "commit": True
         }}
-        result = client.create(f"extras/scripts/{script_id}", payload)
+        result = client.create(f"extras/scripts/{{_script_id}}", payload)
         
         # Extract job information (same logic as execute_custom_script)
         job_info = None
@@ -731,19 +733,19 @@ def {tool_name}({param_signature}) -> Dict[str, Any]:
         
         return {{
             "success": True,
-            "script_id": {script_id},
-            "script_name": {script_name_literal},
+            "script_id": _script_id,
+            "script_name": _script_name,
             "job_id": job_id,
             "job_info": job_info,
             "result": result,
-            "message": f"Script {{{script_name_literal}}} executed successfully. Use get_script_job_status('{{job_id}}') to check status."
+            "message": f"Script {{_script_name}} executed successfully. Use get_script_job_status('{{job_id}}') to check status."
         }}
     except Exception as e:
         return {{
             "success": False,
             "error": str(e),
-            "script_id": {script_id},
-            "script_name": {script_name_literal}
+            "script_id": _script_id,
+            "script_name": _script_name
         }}
 '''
     
@@ -752,10 +754,14 @@ def {tool_name}({param_signature}) -> Dict[str, Any]:
         "Dict": Dict,
         "Any": Any,
         "client": client,
+        "_script_id": script_id,
+        "_script_name": script_name,
     }
     exec(func_code, namespace)
-    
-    return namespace[tool_name]
+
+    tool = namespace[tool_name]
+    tool.__doc__ = docstring
+    return tool
 
 
 def _guess_endpoint_from_var_name(var_name: str) -> str:
