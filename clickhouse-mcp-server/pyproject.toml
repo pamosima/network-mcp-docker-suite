@@ -6,10 +6,10 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "fastmcp>=3.4.10,<4",
-    "httpx>=0.28.1",
+    "httpx>=0.29.0",
     "uvicorn>=0.54.0",
-    "anyio>=4.15.1",
-    "cryptography>=50.0.2",
+    "anyio>=4.16.0",
+    "cryptography>=51.0.1",
     "mcp>=1.28.1",
     "pyjwt>=2.15.1",
     "urllib3>=2.8.0",
