@@ -109,11 +109,34 @@ This MCP suite integrates with [**netops-stack**](https://github.com/pamosima/ne
 | NetBox MCP | External SoT | Device inventory and topology |
 | IOS-XE MCP | Network devices | Direct show command access |
 
+#### Connect to netops-stack on the same host
+
+Since v1.4.0, netops-stack publishes Prometheus and ClickHouse on `127.0.0.1` only, so containers on a Linux host need to join its Docker network. netops-stack also brings its own read-only ClickHouse user, `mcp_reader`, which has no password.
+
+1. Set these values in `.env`:
+
+   ```bash
+   PROMETHEUS_URL=http://prometheus:9090
+   CLICKHOUSE_URL=http://netops-stack-clickstack:8123
+   CLICKHOUSE_USER=mcp_reader
+   CLICKHOUSE_PASSWORD=
+   ```
+
+2. Start netops-stack, then the MCP servers, and connect them to its network:
+
+   ```bash
+   ./deploy.sh start netops-stack
+   docker network connect netops-stack_gnp-mgmt prometheus-mcp-server
+   docker network connect netops-stack_gnp-mgmt clickhouse-mcp-server
+   ```
+
+Repeat the `docker network connect` commands when the containers are recreated. The network name starts with the name of the folder netops-stack runs from; check it with `docker network ls`.
+
 ## 🏗️ Architecture
 
 ### 📐 Deployment Architecture
 
-The suite provides direct access to seven containerized MCP servers, perfect for development, testing, and AI-powered network operations:
+The suite provides direct access to ten containerized MCP servers, perfect for development, testing, and AI-powered network operations:
 
 
 ```
