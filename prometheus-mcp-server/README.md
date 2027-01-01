@@ -72,6 +72,10 @@ Get suggested PromQL queries for a specific device.
 - Queries containing dangerous keywords (delete, drop, etc.) are rejected
 - No authentication secrets exposed in tool parameters
 
+## Usage with netops-stack
+
+Use `PROMETHEUS_URL=http://prometheus:9090` and connect the container to the stack's Docker network. See [Connect to netops-stack on the same host](../README.md#connect-to-netops-stack-on-the-same-host).
+
 ## Usage with gnp-stack
 
 When running alongside gnp-stack:

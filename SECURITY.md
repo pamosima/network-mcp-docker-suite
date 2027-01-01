@@ -46,7 +46,7 @@ When deploying these MCP servers:
    - `CATC_ENABLE_WRITES=false` (default)
    - `GITLAB_ENABLE_WRITES=false` (default)
    - `MCP_ROLE=sysadmin` (default, read-only). `noc` and `all` are write opt-in
-5. **ClickHouse** - Use `mcp_readonly` (see `clickhouse/users.d/mcp-readonly.xml`). Do not use the default superuser or an empty password. Queries are allowlisted parameterized templates; there is no raw SQL tool.
+5. **ClickHouse** - Use `mcp_readonly` (see `clickhouse/users.d/mcp-readonly.xml`). Do not use the default superuser or an empty password. Exception: netops-stack v1.4.0 or later has a built-in `mcp_reader` user without a password, which accepts connections only from localhost and the stack's Docker network. Queries are allowlisted parameterized templates; there is no raw SQL tool.
 6. **Keep images updated** - Regularly pull latest versions
 7. **Network isolation** - Run MCP servers in isolated Docker networks
 8. **Least privilege** - Use read-only backend tokens where possible

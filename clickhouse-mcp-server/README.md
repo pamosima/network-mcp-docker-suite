@@ -88,6 +88,14 @@ Get recent error and critical syslog messages.
 - Allowlisted parameterized templates only; no `query_clickhouse` / raw SQL tool
 - Bind defaults to loopback; non-loopback requires `Authorization: Bearer <MCP_API_TOKEN>`
 
+## Usage with netops-stack
+
+netops-stack v1.4.0 or later includes a read-only user for MCP, so you don't need `mcp-readonly.xml`:
+- `CLICKHOUSE_URL=http://netops-stack-clickstack:8123`
+- `CLICKHOUSE_USER=mcp_reader`, with an empty `CLICKHOUSE_PASSWORD`
+
+See [Connect to netops-stack on the same host](../README.md#connect-to-netops-stack-on-the-same-host).
+
 ## Usage with gnp-stack
 
 When running alongside gnp-stack:
