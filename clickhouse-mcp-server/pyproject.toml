@@ -12,5 +12,5 @@ dependencies = [
     "cryptography>=51.0.1",
     "mcp>=1.28.1",
     "pyjwt>=2.15.1",
-    "urllib3>=2.8.0",
+    "urllib3>=2.8.1",
 ]
